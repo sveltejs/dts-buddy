@@ -313,11 +313,17 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 					);
 				}
 
-				const modifiers = declaration.default
+				let modifiers = declaration.default
 					? 'export default '
 					: declaration.export
 					? 'export '
 					: '';
+				if (
+					ts.isClassDeclaration(node) &&
+					node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AbstractKeyword)
+				) {
+					modifiers += 'abstract ';
+				}
 
 				if (node.modifiers) {
 					let end = node.modifiers[node.modifiers.length - 1].end;
