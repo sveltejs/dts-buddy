@@ -1,0 +1,17 @@
+{
+	"version": 3,
+	"file": "index.d.ts",
+	"names": [
+		"Base",
+		"Hidden",
+		"Concrete",
+		"DefaultBase"
+	],
+	"sources": [
+		"../input/index.ts"
+	],
+	"sourcesContent": [
+		null
+	],
+	"mappings": ";uBAAsBA,IAAIA;;;gBAIXC,MAAMA;;;cAIRC,QAAQA;;;+BAISC,WAAWA"
+}
