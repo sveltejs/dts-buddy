@@ -1,0 +1,23 @@
+{
+	"version": 3,
+	"file": "index.d.ts",
+	"names": [
+		"open",
+		"size",
+		"Id",
+		"Opts",
+		"Extra",
+		"reopen"
+	],
+	"sources": [
+		"../input/a/index.js",
+		"../input/a/shared.d.ts",
+		"../input/b/index.js"
+	],
+	"sourcesContent": [
+		null,
+		null,
+		null
+	],
+	"mappings": ";iBACgBA,IAAIA;;iBAKJC,IAAIA;MCNRC,EAAEA;;MAEFC,IAAIA;;;;;MAKJC,KAAKA;;;;;;;;;;;iBCNDC,MAAMA"
+}

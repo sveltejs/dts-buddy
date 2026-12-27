@@ -192,6 +192,9 @@ export async function createBundle(options) {
 
 		let types = '';
 
+		/** @type {Map<string, { id: string, name: string }>} */
+		const bundled = new Map();
+
 		/** @type {Map<string, Map<string, import('./types').Mapping>>} */
 		const all_mappings = new Map();
 
@@ -221,6 +224,68 @@ export async function createBundle(options) {
 				: compilerOptions.paths?.[specifier]?.[0] ?? null;
 		}
 
+		// declarations that are used by more than one entrypoint
+		const shared = find_shared_declarations();
+
+		// maps declaration key -> id of the module that should export it
+		function find_shared_declarations() {
+			/** @type {Map<string, string[]>} */
+			const users = new Map();
+
+			/** @type {Record<string, { edges: Map<string, string[]>; exported: Set<string> }>} */
+			const usages = {};
+
+			for (const id in modules) {
+				const { usage } = create_module_declaration(id, modules[id], created, resolve, {
+					...compilerOptions,
+					usage_only: true
+				});
+				usages[id] = usage;
+
+				for (const key of usage.edges.keys()) {
+					const ids = users.get(key) ?? [];
+					ids.push(id);
+					users.set(key, ids);
+				}
+			}
+
+			/** @type {Map<string, string>} */
+			const owners = new Map();
+			for (const [key, ids] of users) {
+				if (ids.length > 1) owners.set(key, ids[0]);
+			}
+
+			// a shared declaration only needs exporting if another entrypoint uses it directly
+			let changed = true;
+			while (changed) {
+				changed = false;
+
+				for (const [key, owner] of owners) {
+					const needed = /** @type {string[]} */ (users.get(key)).some((id) => {
+						if (id === owner) return false;
+						const { edges, exported } = usages[id];
+						if (exported.has(key)) return true;
+
+						for (const [dependent, dependencies] of edges) {
+							if (dependent === key || !dependencies.includes(key)) continue;
+							// dependents that are imported from their owner don't need this
+							const dependent_owner = owners.get(dependent);
+							if (dependent_owner === undefined || dependent_owner === id) return true;
+						}
+
+						return false;
+					});
+
+					if (!needed) {
+						owners.delete(key);
+						changed = true;
+					}
+				}
+			}
+
+			return owners;
+		}
+
 		for (const id in modules) {
 			if (!first) types += '\n\n';
 			first = false;
@@ -230,7 +295,11 @@ export async function createBundle(options) {
 				modules[id],
 				created,
 				resolve,
-				compilerOptions
+				{
+					...compilerOptions,
+					shared,
+					bundled
+				}
 			);
 
 			types += content;

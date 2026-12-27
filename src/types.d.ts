@@ -8,9 +8,14 @@ interface Reference {
 }
 
 interface Declaration {
+	key: string;
 	module: string;
 	name: string;
 	alias: string;
+	/**
+	 * Whether this is an interface or type alias, i.e. it can be exported with `export type`
+	 */
+	type_only?: boolean;
 	/**
 	 * Whether this declaration should have an `export` modifier in the output
 	 */
@@ -62,6 +67,8 @@ interface Module {
 
 	/** A map of <exported, local> exports */
 	exports: Map<string, string>;
+
+	type_exports: Set<string>;
 }
 
 interface Namespace {

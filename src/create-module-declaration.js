@@ -19,11 +19,12 @@ import {
  * @param {string} entry
  * @param {Record<string, string>} created
  * @param {(file: string, specifier: string) => string | null} resolve
- * @param {{ stripInternal?: boolean }} options
+ * @param {{ stripInternal?: boolean; bundled?: Map<string, { id: string, name: string }>; shared?: Map<string, string>; usage_only?: boolean }} options
  * @returns {{
  *   content: string;
  *   mappings: Map<string, Mapping>;
  *   ambient: ModuleReference[];
+ *   usage: { edges: Map<string, string[]>; exported: Set<string> };
  * }}
  */
 export function create_module_declaration(id, entry, created, resolve, options) {
@@ -50,6 +51,12 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 	/** @type {Map<string, Module>} */
 	const bundle = new Map();
 
+	/**
+	 * Which declarations ended up in this module, what they depend on, and which are exported.
+	 * @type {{ edges: Map<string, string[]>; exported: Set<string> }}
+	 */
+	const usage = { edges: new Map(), exported: new Set() };
+
 	/** @type {Map<string, Map<string, Declaration>>} */
 	const traced = new Map();
 
@@ -59,8 +66,29 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 	/** @type {Set<string>} */
 	const reserved = new Set(['default']);
 
+	/** @type {{ name: string, decl: Declaration }[]} */
+	const type_export_specifiers = [];
+
 	/** @type {string[]} */
 	const export_specifiers = [];
+
+	/** @type {Map<Declaration, Set<string>>} */
+	const exported_names = new Map();
+
+	/**
+	 * Declarations that are owned by another entrypoint and imported from there
+	 * @type {Map<string, { declaration: Declaration, entry: { id: string, name: string } }>}
+	 */
+	const redirected = new Map();
+
+	/** @type {Record<string, string[]>} */
+	const internal_imports = {};
+
+	/**
+	 * Declarations owned by another entrypoint that this one re-exports
+	 * @type {Record<string, { values: string[]; types: string[] }>}
+	 */
+	const internal_exports = {};
 
 	// step 1 — discover which modules are included in the bundle
 	{
@@ -145,6 +173,9 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 		/** @type {Set<Declaration>} */
 		const declarations = new Set();
 
+		/** @type {Set<Declaration>} */
+		const local_exports = new Set();
+
 		/** @param {string} name */
 		function get_name(name) {
 			let i = 1;
@@ -160,26 +191,85 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 		 * @param {Declaration} declaration
 		 */
 		const mark = (declaration) => {
+			const ent = options.bundled?.get(declaration.key);
+			if (ent) {
+				if (!redirected.has(declaration.key)) {
+					redirected.set(declaration.key, { declaration, entry: ent });
+				}
+				return;
+			}
+
 			if (declaration.included) return;
 
 			declarations.add(declaration);
 			declaration.included = true;
 
+			/** @type {string[]} */
+			const edges = [];
+
+			// external declarations stay imported from their package in every entrypoint
+			if (!declaration.external) usage.edges.set(declaration.key, edges);
+
 			for (const { module, name } of declaration.dependencies) {
 				const dependency = trace(module, name);
+				edges.push(dependency.key);
 				mark(dependency);
 			}
 		};
 
+		/**
+		 * Records that `declaration` is exported as `name`.
+		 *
+		 * @param {Declaration} declaration
+		 * @param {string} name
+		 */
+		const record_export = (declaration, name) => {
+			usage.exported.add(declaration.key);
+
+			const names = exported_names.get(declaration);
+			if (!names) {
+				exported_names.set(declaration, new Set([name]));
+				return false;
+			}
+
+			names.add(name);
+			return !declaration.external;
+		};
+
+		const entry_type_exports = bundle.get(entry)?.type_exports;
+
 		for (const name of exports) {
 			const declaration = trace_export(entry, name);
 			if (declaration) {
-				declaration.alias = get_name(reserved.has(name) ? declaration.name : name);
+				const repeated = record_export(declaration, name);
+
+				if (!repeated) {
+					declaration.alias = get_name(reserved.has(name) ? declaration.name : name);
+				}
+
+				// export from other entrypoint if it exists
+				const ent = options.bundled?.get(declaration.key);
+				if (ent) {
+					const from = (internal_exports[ent.id] ??= { values: [], types: [] });
+					(entry_type_exports?.has(name) ? from.types : from.values).push(
+						ent.name === name ? name : `${ent.name} as ${name}`
+					);
+					continue;
+				}
+
 				mark(declaration);
 
-				if (name === 'default') {
+				if (!declaration.external) {
+					local_exports.add(declaration);
+					if (entry_type_exports?.has(name)) {
+						type_export_specifiers.push({ name, decl: declaration });
+						continue;
+					}
+				}
+
+				if (name === 'default' && !repeated) {
 					declaration.default = true;
-				} else if (declaration.alias !== name) {
+				} else if (repeated || declaration.alias !== name) {
 					export_specifiers.push(`${declaration.alias} as ${name}`);
 				} else {
 					declaration.export = true;
@@ -189,13 +279,52 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 			}
 		}
 
+		// assign aliases to redirected declarations before local ones, so imported names take priority
+		for (const info of redirected.values()) {
+			if (info.declaration.alias) continue;
+			info.declaration.alias = get_name(info.entry.name);
+		}
+
 		// provide a name for declarations that are included but not exported
 		for (const declaration of declarations) {
 			if (!declaration.alias) {
 				declaration.alias = get_name(declaration.preferred_alias || declaration.name);
 			}
 		}
+
+		// declarations used by other entrypoints must be exported by the entrypoint that owns them
+		for (const declaration of declarations) {
+			if (options.shared?.get(declaration.key) !== id) continue;
+
+			local_exports.add(declaration);
+
+			// other entrypoints import it by its alias, so it needs to be exported under that name
+			// (it may only be exported as `default`, or under a different name)
+			if (exported_names.get(declaration)?.has(declaration.alias)) continue;
+
+			if (declaration.type_only) {
+				type_export_specifiers.push({ name: declaration.alias, decl: declaration });
+			} else if (declaration.default) {
+				export_specifiers.push(declaration.alias);
+			} else {
+				declaration.export = true;
+			}
+		}
+
+		for (const declaration of local_exports) {
+			options.bundled?.set(declaration.key, { id, name: declaration.alias });
+		}
+
+		// build internal_imports after all aliases are finalized
+		for (const info of redirected.values()) {
+			const { id: from, name } = info.entry;
+			const imp = name === info.declaration.alias ? name : `${name} as ${info.declaration.alias}`;
+			(internal_imports[from] ??= []).push(imp);
+		}
 	}
+
+	// the first pass over all entrypoints only needs to know what each one uses
+	if (options.usage_only) return { content, mappings, ambient, usage };
 
 	// step 3 - generate code
 	{
@@ -217,6 +346,10 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 			}
 		}
 
+		for (const id in internal_imports) {
+			content += `\n\timport type { ${internal_imports[id].join(', ')} } from '${id}';`;
+		}
+
 		for (const id in external_import_alls) {
 			for (const name in external_import_alls[id]) {
 				content += `\n\timport * as ${name} from '${id}';`; // TODO could this have been aliased?
@@ -233,6 +366,17 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 			});
 
 			content += `\n\texport { ${specifiers.join(', ')} } from '${id}';`;
+		}
+
+		// re-exports from other entrypoints
+		for (const id in internal_exports) {
+			const { values, types } = internal_exports[id];
+			if (values.length > 0) {
+				content += `\n\texport { ${values.join(', ')} } from '${id}';`;
+			}
+			if (types.length > 0) {
+				content += `\n\texport type { ${types.join(', ')} } from '${id}';`;
+			}
 		}
 
 		// second pass — editing
@@ -420,6 +564,14 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 			if (mod) content += '\n' + mod;
 		}
 
+		// type-only exports
+		if (type_export_specifiers.length > 0) {
+			const type_names = type_export_specifiers.map(({ decl, name }) => {
+				return decl.alias === name ? name : `${decl.alias} as ${name}`;
+			});
+			content += `\n\n\texport type { ${type_names.join(', ')} };`;
+		}
+
 		// finally, export any bindings that are exported from external modules
 
 		for (const name of exports) {
@@ -524,6 +676,7 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 
 			// otherwise it's presumably a built-in
 			return {
+				key: name,
 				module: '<builtin>',
 				external: false,
 				included: true,
@@ -542,7 +695,8 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 	return {
 		content,
 		mappings,
-		ambient
+		ambient,
+		usage
 	};
 }
 
@@ -553,6 +707,7 @@ export function create_module_declaration(id, entry, created, resolve, options) 
  */
 function create_external_declaration(binding, alias) {
 	return {
+		key: `${binding.id}\0${binding.name}`,
 		module: binding.id,
 		name: binding.name,
 		alias: '',
