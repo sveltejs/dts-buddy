@@ -13,6 +13,10 @@ interface Declaration {
 	name: string;
 	alias: string;
 	/**
+	 * Whether this is an interface or type alias, i.e. it can be exported with `export type`
+	 */
+	type_only?: boolean;
+	/**
 	 * Whether this declaration should have an `export` modifier in the output
 	 */
 	export: boolean;

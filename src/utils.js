@@ -362,6 +362,7 @@ export function get_dts(file, created, resolve, options) {
 					module: file,
 					name,
 					alias: '',
+					type_only: true,
 					export: false,
 					default: false,
 					included: false,
@@ -372,6 +373,11 @@ export function get_dts(file, created, resolve, options) {
 			}
 
 			const declaration = /** @type {Declaration} */ (current.declarations.get(name));
+
+			// a merged declaration (e.g. interface + const) also has a value
+			if (!ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node)) {
+				declaration.type_only = false;
+			}
 
 			const export_modifier = node.modifiers?.find((node) => tsu.isExportKeyword(node));
 

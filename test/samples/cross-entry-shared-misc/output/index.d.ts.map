@@ -1,0 +1,21 @@
+{
+	"version": 3,
+	"file": "index.d.ts",
+	"names": [
+		"size",
+		"Def",
+		"Foo",
+		"describe"
+	],
+	"sources": [
+		"../input/a/index.ts",
+		"../input/shared.ts",
+		"../input/b/index.ts"
+	],
+	"sourcesContent": [
+		null,
+		null,
+		null
+	],
+	"mappings": ";;iBAMgBA,IAAIA;WCNHC,GAAGA;;;kBAQCC,GAAGA;;;cAAHA,GAAGA;;;;;;;;;;;;iBCJRC,QAAQA"
+}
