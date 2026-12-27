@@ -227,11 +227,13 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 			usage.exported.add(declaration.key);
 
 			const names = exported_names.get(declaration);
-			if (names) {
-				names.add(name);
-			} else {
+			if (!names) {
 				exported_names.set(declaration, new Set([name]));
+				return false;
 			}
+
+			names.add(name);
+			return !declaration.external;
 		};
 
 		const entry_type_exports = bundle.get(entry)?.type_exports;
@@ -239,8 +241,11 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 		for (const name of exports) {
 			const declaration = trace_export(entry, name);
 			if (declaration) {
-				record_export(declaration, name);
-				declaration.alias = get_name(reserved.has(name) ? declaration.name : name);
+				const repeated = record_export(declaration, name);
+
+				if (!repeated) {
+					declaration.alias = get_name(reserved.has(name) ? declaration.name : name);
+				}
 
 				// export from other entrypoint if it exists
 				const ent = options.bundled?.get(declaration.key);
@@ -262,9 +267,9 @@ export function create_module_declaration(id, entry, created, resolve, options) 
 					}
 				}
 
-				if (name === 'default') {
+				if (name === 'default' && !repeated) {
 					declaration.default = true;
-				} else if (declaration.alias !== name) {
+				} else if (repeated || declaration.alias !== name) {
 					export_specifiers.push(`${declaration.alias} as ${name}`);
 				} else {
 					declaration.export = true;

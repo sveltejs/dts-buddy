@@ -1,0 +1,14 @@
+{
+	"version": 3,
+	"file": "index.d.ts",
+	"names": [
+		"get"
+	],
+	"sources": [
+		"../input/b/index.ts"
+	],
+	"sourcesContent": [
+		null
+	],
+	"mappings": ";;;;;;;;;;;;;;;iBAEgBA,GAAGA"
+}
